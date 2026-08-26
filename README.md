@@ -162,6 +162,13 @@ $env:USE_SQLITE="true"; python manage.py test kanban
 
 ---
 
+## Production Deployment
+
+For complete instructions on deploying to an **Ubuntu 22.04 LTS VPS** with Gunicorn, Nginx, PostgreSQL, and Let's Encrypt SSL, check out the [DEPLOYMENT.md](DEPLOYMENT.md) guide.
+
+---
+
 ## License
 
 This project is open-source and available under the [MIT License](LICENSE).
+
