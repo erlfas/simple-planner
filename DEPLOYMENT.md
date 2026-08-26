@@ -2,6 +2,8 @@
 
 This guide walks you through deploying **Simple Planner** to an **Ubuntu 22.04 LTS** VPS using **PostgreSQL**, **Gunicorn (Systemd)**, **Nginx**, and **Let's Encrypt (Certbot)** for SSL/TLS.
 
+It includes commands to **detect, clean up, and overwrite any pre-existing or conflicting configurations** from previous setups.
+
 ---
 
 ## Architecture Overview
@@ -15,9 +17,50 @@ This guide walks you through deploying **Simple Planner** to an **Ubuntu 22.04 L
 
 ---
 
+## Step 0: Clean Up Conflicting Services & Old Setups
+
+If your VPS already has an older version of this app, conflicting services, or default web servers running, run these cleanup steps first:
+
+### 1. Stop & Remove Conflicting Web Services (e.g. Apache or Old Gunicorn)
+```bash
+# Stop and disable Apache if it was installed (prevent port 80/443 conflicts)
+sudo systemctl stop apache2 2>/dev/null || true
+sudo systemctl disable apache2 2>/dev/null || true
+
+# Stop old Gunicorn service if present and remove stale socket files
+sudo systemctl stop gunicorn_simpleplanner 2>/dev/null || true
+sudo systemctl disable gunicorn_simpleplanner 2>/dev/null || true
+sudo rm -f /run/gunicorn_simpleplanner.sock /run/gunicorn_simpleplanner.pid
+```
+
+### 2. Clean Conflicting Nginx Site Configurations
+```bash
+# Remove default Nginx site if active
+sudo rm -f /etc/nginx/sites-enabled/default
+
+# Remove old/stale simpleplanner symlinks
+sudo rm -f /etc/nginx/sites-enabled/simpleplanner* /etc/nginx/sites-enabled/kanban*
+```
+
+### 3. (Optional) Reset PostgreSQL User & Database (Clean Slate)
+> [!CAUTION]
+> This wipes any previous `simple_planner` database data on the VPS. Skip if you want to preserve existing data!
+```bash
+sudo -u postgres psql -c "DROP DATABASE IF EXISTS simple_planner;"
+sudo -u postgres psql -c "DROP USER IF EXISTS simpleplanner_user;"
+```
+
+### 4. (Optional) Clean Stale Deployment Directory
+```bash
+# Backup existing directory if needed, then remove to ensure clean clone
+sudo rm -rf /var/www/simpleplanner
+```
+
+---
+
 ## Step 1: System Packages & PostgreSQL Setup
 
-SSH into your VPS and install the required dependencies:
+SSH into your VPS and install/verify dependencies:
 
 ```bash
 # 1. Update system packages
@@ -33,7 +76,7 @@ sudo ufw allow OpenSSH
 sudo ufw allow 'Nginx Full'
 sudo ufw --force enable
 
-# 4. Create dedicated unprivileged PostgreSQL user & database
+# 4. Create dedicated PostgreSQL user & database
 sudo -u postgres psql -c "CREATE USER simpleplanner_user WITH PASSWORD 'YOUR_STRONG_DB_PASSWORD';"
 sudo -u postgres psql -c "CREATE DATABASE simple_planner OWNER simpleplanner_user;"
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE simple_planner TO simpleplanner_user;"
@@ -48,10 +91,10 @@ sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE simple_planner TO sim
 sudo mkdir -p /var/www/simpleplanner
 sudo chown -R $USER:www-data /var/www/simpleplanner
 
-# 2. Clone the repository
+# 2. Clone repository
 git clone https://github.com/erlfas/simple-planner.git /var/www/simpleplanner
 
-# 3. Create virtual environment & install requirements
+# 3. Create virtual environment & install dependencies
 cd /var/www/simpleplanner
 python3 -m venv venv
 source venv/bin/activate
@@ -90,13 +133,13 @@ chmod 600 /var/www/simpleplanner/.env
 cd /var/www/simpleplanner
 source venv/bin/activate
 
-# Apply database migrations on PostgreSQL
+# Apply database schema migrations on PostgreSQL
 python manage.py migrate
 
 # Collect static assets into /var/www/simpleplanner/static/
 python manage.py collectstatic --noinput
 
-# Ensure www-data ownership
+# Set web server file ownership & permissions
 sudo chown -R www-data:www-data /var/www/simpleplanner
 sudo chmod -R 755 /var/www/simpleplanner/static
 ```
@@ -105,7 +148,7 @@ sudo chmod -R 755 /var/www/simpleplanner/static
 
 ## Step 5: Systemd Service for Gunicorn
 
-Create `/etc/systemd/system/gunicorn_simpleplanner.service`:
+Overwriting `/etc/systemd/system/gunicorn_simpleplanner.service`:
 
 ```bash
 sudo tee /etc/systemd/system/gunicorn_simpleplanner.service << 'EOF'
@@ -137,12 +180,10 @@ Start and enable Gunicorn:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl start gunicorn_simpleplanner
+sudo systemctl restart gunicorn_simpleplanner
 sudo systemctl enable gunicorn_simpleplanner
-```
 
-Verify service status:
-```bash
+# Verify service status
 sudo systemctl status gunicorn_simpleplanner
 ```
 
@@ -150,7 +191,7 @@ sudo systemctl status gunicorn_simpleplanner
 
 ## Step 6: Configure Nginx & SSL Certificate
 
-1. Create Nginx configuration at `/etc/nginx/sites-available/simpleplanner.blottogbar.no`:
+1. Overwrite Nginx site config at `/etc/nginx/sites-available/simpleplanner.blottogbar.no`:
 
 ```bash
 sudo tee /etc/nginx/sites-available/simpleplanner.blottogbar.no << 'EOF'
@@ -182,7 +223,7 @@ server {
 EOF
 ```
 
-2. Enable the site configuration:
+2. Enable the site configuration and test Nginx syntax:
 
 ```bash
 sudo ln -sf /etc/nginx/sites-available/simpleplanner.blottogbar.no /etc/nginx/sites-enabled/
@@ -190,24 +231,24 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-3. Obtain SSL/TLS certificate via Certbot:
+3. Obtain / Re-issue SSL Certificate with Certbot:
 
 ```bash
-sudo certbot --nginx -d simpleplanner.blottogbar.no
+# Acquire SSL certificate and configure HTTPS redirection
+sudo certbot --nginx -d simpleplanner.blottogbar.no --non-interactive --agree-tos --redirect -m your-email@example.com
 ```
-*(Certbot will automatically configure HTTPS redirection and certificates)*
 
 ---
 
-## Step 7: Useful Management Commands
+## Step 7: Troubleshooting & Verification
 
-* **Check Gunicorn service status:**
+* **Check if port 80 / 443 are in conflict:**
   ```bash
-  sudo systemctl status gunicorn_simpleplanner
+  sudo ss -tulpn | grep -E ':(80|443|5432)'
   ```
-* **Restart Gunicorn after code updates:**
+* **Check Gunicorn socket file exists & permissions:**
   ```bash
-  sudo systemctl restart gunicorn_simpleplanner
+  ls -la /run/gunicorn_simpleplanner.sock
   ```
 * **View live application logs:**
   ```bash
@@ -217,7 +258,7 @@ sudo certbot --nginx -d simpleplanner.blottogbar.no
   ```bash
   sudo tail -f /var/log/nginx/error.log
   ```
-* **Create a Django Superuser (for `/admin/`):**
+* **Create Django Superuser (for `/admin/`):**
   ```bash
   cd /var/www/simpleplanner
   source venv/bin/activate
