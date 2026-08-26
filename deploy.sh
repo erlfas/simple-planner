@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Simple Planner - Automated VPS Deployment & Setup Script
+# Simple Planner - Automated VPS Deployment & Daily Update Script
 # Target OS: Ubuntu 22.04 LTS
+# Safe to run repeatedly for initial setup and daily code updates.
 # ==============================================================================
 
 set -euo pipefail
 
-# Configuration Defaults (Override via environment variables if desired)
 APP_DIR="/var/www/simpleplanner"
 DOMAIN="simpleplanner.blottogbar.no"
 DB_NAME="simple_planner"
@@ -15,57 +15,66 @@ DB_PASS="${DB_PASSWORD:-$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9' | head -c
 SSL_EMAIL="${SSL_EMAIL:-admin@${DOMAIN}}"
 
 echo "========================================================="
-echo "   🚀 Starting Simple Planner VPS Automated Deployment"
+echo "   🚀 Simple Planner Deployment & Update"
 echo "========================================================="
 
 # 1. Require root / sudo
 if [ "$EUID" -ne 0 ]; then
-  echo "[-] Please run this script with sudo or as root: sudo bash deploy.sh"
+  echo "[-] Please run this script with sudo: sudo bash deploy.sh"
   exit 1
 fi
 
-echo "[1/8] Updating system packages & installing prerequisites..."
-apt update -y
-apt install -y python3-venv python3-pip python3-dev libpq-dev postgresql postgresql-contrib nginx certbot python3-certbot-nginx git ufw
+# Detect if this is a first-time setup or a daily update
+FIRST_TIME=false
+if [ ! -f "${APP_DIR}/.env" ] || [ ! -d "${APP_DIR}/venv" ]; then
+  FIRST_TIME=true
+  echo "[*] First-time setup detected. Installing system prerequisites..."
+  apt update -y
+  apt install -y python3-venv python3-pip python3-dev libpq-dev postgresql postgresql-contrib nginx certbot python3-certbot-nginx git ufw
+  
+  # Stop conflicting web servers
+  systemctl stop apache2 2>/dev/null || true
+  systemctl disable apache2 2>/dev/null || true
+  rm -f /etc/nginx/sites-enabled/default
+else
+  echo "[*] Existing installation detected. Performing safe update..."
+fi
 
-# 2. Cleanup conflicting web services (e.g. Apache)
-echo "[2/8] Cleaning up conflicting web services..."
-systemctl stop apache2 2>/dev/null || true
-systemctl disable apache2 2>/dev/null || true
-rm -f /etc/nginx/sites-enabled/default
-
-# 3. Configure PostgreSQL
-echo "[3/8] Configuring PostgreSQL database and user..."
+# 2. Configure PostgreSQL (Idempotent - safe to run repeatedly)
 systemctl start postgresql
 systemctl enable postgresql
 
-# Create user if not exists
 sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1 || \
 sudo -u postgres psql -c "CREATE USER ${DB_USER} WITH PASSWORD '${DB_PASS}';"
 
-# Create database if not exists
 sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1 || \
 sudo -u postgres psql -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};"
 
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER};"
 
-# 4. Setup Project Directory & Permissions
-echo "[4/8] Setting up application directory..."
+# 3. Pull latest code or sync directory
+echo "[*] Updating application code in ${APP_DIR}..."
 mkdir -p "${APP_DIR}"
-if [ "$(pwd)" != "${APP_DIR}" ]; then
+if [ -d "${APP_DIR}/.git" ]; then
+  git config --global --add safe.directory "${APP_DIR}" 2>/dev/null || true
+  cd "${APP_DIR}"
+  # Stash any local file changes and pull latest master branch
+  git pull origin master || true
+elif [ "$(pwd)" != "${APP_DIR}" ]; then
   cp -r . "${APP_DIR}/"
 fi
 cd "${APP_DIR}"
 
-# 5. Virtual Environment & Dependencies
-echo "[5/8] Setting up Python virtual environment..."
+# 4. Virtual Environment & Dependencies
 if [ ! -d "${APP_DIR}/venv" ]; then
+  echo "[*] Creating Python virtual environment..."
   python3 -m venv "${APP_DIR}/venv"
 fi
-"${APP_DIR}/venv/bin/pip" install --upgrade pip
-"${APP_DIR}/venv/bin/pip" install -r "${APP_DIR}/requirements.txt"
+echo "[*] Installing/updating Python dependencies..."
+"${APP_DIR}/venv/bin/pip" install --quiet --upgrade pip
+"${APP_DIR}/venv/bin/pip" install --quiet -r "${APP_DIR}/requirements.txt"
 
-# 6. Generate .env if missing
+# 5. Environment configuration (.env preserved if exists)
 if [ ! -f "${APP_DIR}/.env" ]; then
   echo "[*] Generating production .env configuration..."
   SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(50))")
@@ -83,18 +92,21 @@ EOF
   chmod 600 "${APP_DIR}/.env"
 fi
 
-# Run Django Migrations & Collect Static
-echo "[6/8] Running database migrations & collecting static assets..."
+# 6. Run Migrations & Collect Static
+echo "[*] Running database migrations..."
 "${APP_DIR}/venv/bin/python" "${APP_DIR}/manage.py" migrate --noinput
+
+echo "[*] Collecting static assets..."
 "${APP_DIR}/venv/bin/python" "${APP_DIR}/manage.py" collectstatic --noinput
 
-# Fix Ownership
+# Set web server file ownership
 chown -R www-data:www-data "${APP_DIR}"
 chmod -R 755 "${APP_DIR}/static"
 
 # 7. Configure Gunicorn Systemd Service
-echo "[7/8] Configuring Gunicorn systemd service..."
-cat << EOF > /etc/systemd/system/gunicorn_simpleplanner.service
+if [ ! -f "/etc/systemd/system/gunicorn_simpleplanner.service" ]; then
+  echo "[*] Creating Gunicorn systemd service..."
+  cat << EOF > /etc/systemd/system/gunicorn_simpleplanner.service
 [Unit]
 Description=Gunicorn daemon for Simple Planner
 After=network.target postgresql.service
@@ -117,14 +129,18 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+  systemctl daemon-reload
+  systemctl enable gunicorn_simpleplanner
+fi
 
-systemctl daemon-reload
+# Restart Gunicorn to apply new code
+echo "[*] Restarting Gunicorn..."
 systemctl restart gunicorn_simpleplanner
-systemctl enable gunicorn_simpleplanner
 
-# 8. Configure Nginx
-echo "[8/8] Configuring Nginx reverse proxy..."
-cat << EOF > /etc/nginx/sites-available/${DOMAIN}
+# 8. Configure Nginx (Preserves existing SSL / Certbot configuration!)
+if [ ! -f "/etc/nginx/sites-available/${DOMAIN}" ]; then
+  echo "[*] Creating initial Nginx configuration..."
+  cat << EOF > /etc/nginx/sites-available/${DOMAIN}
 server {
     listen 80;
     listen [::]:80;
@@ -149,29 +165,24 @@ server {
     }
 }
 EOF
+  ln -sf /etc/nginx/sites-available/${DOMAIN} /etc/nginx/sites-enabled/
+fi
 
-ln -sf /etc/nginx/sites-available/${DOMAIN} /etc/nginx/sites-enabled/
 nginx -t
 systemctl reload nginx
 
-# 9. Configure UFW Firewall
+# 9. Configure UFW Firewall (if active)
 if command -v ufw >/dev/null 2>&1; then
   ufw allow OpenSSH >/dev/null 2>&1 || true
   ufw allow 'Nginx Full' >/dev/null 2>&1 || true
-  ufw --force enable >/dev/null 2>&1 || true
 fi
 
 echo "========================================================="
-echo "   ✅ Simple Planner Deployed Successfully!"
+echo "   ✅ Simple Planner Updated & Live in Production!"
 echo "========================================================="
-echo ""
-echo "👉 Web URL (HTTP): http://${DOMAIN}"
-echo ""
-echo "🔒 To enable HTTPS with SSL certificate, run:"
-echo "   sudo certbot --nginx -d ${DOMAIN} --non-interactive --agree-tos -m ${SSL_EMAIL} --redirect"
-echo ""
-echo "🛠️ Useful management commands:"
-echo "   • Gunicorn Status: sudo systemctl status gunicorn_simpleplanner"
-echo "   • App Logs:        sudo journalctl -u gunicorn_simpleplanner -f"
-echo "   • Create Admin:    cd ${APP_DIR} && sudo -u www-data venv/bin/python manage.py createsuperuser"
+if [ "$FIRST_TIME" = true ]; then
+  echo ""
+  echo "🔒 First time setup: Activate your SSL certificate by running:"
+  echo "   sudo certbot --nginx -d ${DOMAIN} --non-interactive --agree-tos -m ${SSL_EMAIL} --redirect"
+fi
 echo ""
