@@ -17,6 +17,25 @@ It includes commands to **detect, clean up, and overwrite any pre-existing or co
 
 ---
 
+## ⚡ Fast Automated 1-Command Deployment (Recommended)
+
+After cloning the repository onto your VPS, you can run the included automated setup script to handle everything (packages, PostgreSQL, `.env`, virtualenv, migrations, static assets, Gunicorn, and Nginx):
+
+```bash
+# 1. Clone repository
+sudo mkdir -p /var/www/simpleplanner
+sudo chown -R $USER:www-data /var/www/simpleplanner
+git clone https://github.com/erlfas/simple-planner.git /var/www/simpleplanner
+
+# 2. Run the automated deployment script
+cd /var/www/simpleplanner
+sudo bash deploy.sh
+```
+
+*(Once complete, follow the prompt to activate SSL with `sudo certbot --nginx -d simpleplanner.blottogbar.no`)*
+
+---
+
 ## Step 0: Clean Up Conflicting Services & Old Setups
 
 If your VPS already has an older version of this app, conflicting services, or default web servers running, run these cleanup steps first:
