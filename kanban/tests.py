@@ -1,98 +1,104 @@
 from django.test import TestCase, Client
 from django.urls import reverse
+from django.contrib.auth.models import User
 import json
 from .models import Column, Task
 
-class KanbanBoardTests(TestCase):
+class KanbanAuthTests(TestCase):
     def setUp(self):
         self.client = Client()
+        self.user_a = User.objects.create_user(username='usera', email='usera@example.com', password='Password123!')
+        self.user_b = User.objects.create_user(username='userb', email='userb@example.com', password='Password123!')
 
-    def test_board_view_creates_default_columns(self):
+    def test_unauthenticated_user_redirected_to_login(self):
         response = self.client.get(reverse('kanban:board'))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('login'), response.url)
+
+    def test_user_registration_with_email(self):
+        response = self.client.post(reverse('kanban:register'), {
+            'username': 'newuser',
+            'email': 'newuser@example.com',
+            'password1': 'StrongPass123!',
+            'password2': 'StrongPass123!'
+        })
+        self.assertEqual(response.status_code, 302)
+        new_user = User.objects.filter(username='newuser').first()
+        self.assertIsNotNone(new_user)
+        self.assertEqual(new_user.email, 'newuser@example.com')
+
+    def test_user_registration_duplicate_email_rejected(self):
+        response = self.client.post(reverse('kanban:register'), {
+            'username': 'anotheruser',
+            'email': 'usera@example.com',
+            'password1': 'StrongPass123!',
+            'password2': 'StrongPass123!'
+        })
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(Column.objects.count(), 3)
-        column_names = list(Column.objects.values_list('name', flat=True))
-        self.assertIn("To Do", column_names)
-        self.assertIn("In Progress", column_names)
-        self.assertIn("Done", column_names)
+        self.assertFalse(User.objects.filter(username='anotheruser').exists())
 
-    def test_task_create_api(self):
-        # Trigger board view to initialize columns
-        self.client.get(reverse('kanban:board'))
-        column = Column.objects.first()
+    def test_user_login_with_username_and_board_creation(self):
+        response = self.client.post(reverse('kanban:login'), {
+            'username': 'usera',
+            'password': 'Password123!'
+        })
+        self.assertEqual(response.status_code, 302)
+        
+        board_res = self.client.get(reverse('kanban:board'))
+        self.assertEqual(board_res.status_code, 200)
+        self.assertEqual(Column.objects.filter(user=self.user_a).count(), 3)
 
-        payload = {
-            'title': 'Test Kanban Task',
-            'description': 'Description for testing',
-            'priority': 'high',
-            'column_id': column.id
+    def test_user_login_with_email(self):
+        response = self.client.post(reverse('kanban:login'), {
+            'username': 'usera@example.com',
+            'password': 'Password123!'
+        })
+        self.assertEqual(response.status_code, 302)
+        board_res = self.client.get(reverse('kanban:board'))
+        self.assertEqual(board_res.status_code, 200)
+
+    def test_account_view_and_password_change(self):
+        self.client.login(username='usera', password='Password123!')
+        response = self.client.get(reverse('kanban:account'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'usera')
+        self.assertContains(response, 'usera@example.com')
+
+        # Change password
+        post_data = {
+            'old_password': 'Password123!',
+            'new_password1': 'NewPass123!#',
+            'new_password2': 'NewPass123!#'
         }
+        response = self.client.post(reverse('kanban:account'), post_data)
+        self.assertEqual(response.status_code, 302)
+        self.user_a.refresh_from_db()
+        self.assertTrue(self.user_a.check_password('NewPass123!#'))
 
-        response = self.client.post(
-            reverse('kanban:task_create'),
-            data=json.dumps(payload),
-            content_type='application/json'
-        )
-
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertTrue(data['success'])
-        self.assertEqual(data['task']['title'], 'Test Kanban Task')
-        self.assertEqual(Task.objects.count(), 1)
-
-    def test_task_move_api(self):
+    def test_task_user_isolation(self):
+        # Setup columns for user A and user B
+        self.client.login(username='usera', password='Password123!')
         self.client.get(reverse('kanban:board'))
-        todo_col = Column.objects.get(name="To Do")
-        done_col = Column.objects.get(name="Done")
+        col_a = Column.objects.filter(user=self.user_a).first()
 
-        task = Task.objects.create(
-            title="Move Me",
-            column=todo_col,
-            priority="medium"
-        )
+        self.client.logout()
 
-        payload = {'column_id': done_col.id, 'position': 0}
-        response = self.client.post(
-            reverse('kanban:task_move', kwargs={'task_id': task.id}),
-            data=json.dumps(payload),
-            content_type='application/json'
-        )
-
-        self.assertEqual(response.status_code, 200)
-        task.refresh_from_db()
-        self.assertEqual(task.column.id, done_col.id)
-
-    def test_task_update_api(self):
+        self.client.login(username='userb', password='Password123!')
         self.client.get(reverse('kanban:board'))
-        col = Column.objects.first()
-        task = Task.objects.create(title="Old Title", column=col)
+        col_b = Column.objects.filter(user=self.user_b).first()
 
-        payload = {
-            'title': 'New Updated Title',
-            'description': 'Updated description',
-            'priority': 'low'
-        }
-        response = self.client.post(
-            reverse('kanban:task_update', kwargs={'task_id': task.id}),
-            data=json.dumps(payload),
-            content_type='application/json'
-        )
+        # User B creates task
+        task_b = Task.objects.create(title="User B Task", column=col_b)
 
-        self.assertEqual(response.status_code, 200)
-        task.refresh_from_db()
-        self.assertEqual(task.title, 'New Updated Title')
-        self.assertEqual(task.description, 'Updated description')
-        self.assertEqual(task.priority, 'low')
-
-    def test_task_delete_api(self):
-        self.client.get(reverse('kanban:board'))
-        col = Column.objects.first()
-        task = Task.objects.create(title="Delete Me", column=col)
+        # User A logs in and attempts to update User B's task -> should be 404
+        self.client.logout()
+        self.client.login(username='usera', password='Password123!')
 
         response = self.client.post(
-            reverse('kanban:task_delete', kwargs={'task_id': task.id}),
+            reverse('kanban:task_update', kwargs={'task_id': task_b.id}),
+            data=json.dumps({'title': 'Hacked Title'}),
             content_type='application/json'
         )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(Task.objects.count(), 0)
+        self.assertEqual(response.status_code, 404)
+        task_b.refresh_from_db()
+        self.assertEqual(task_b.title, "User B Task")

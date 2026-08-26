@@ -1,0 +1,107 @@
+{% extends "kanban/base.html" %}
+
+{% block title %}Account Details - Simple planner{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-8 mt-4">
+    <!-- Header Title -->
+    <div class="flex items-center justify-between border-b border-neutral-200 pb-4">
+        <div>
+            <h2 class="text-2xl font-bold text-black tracking-tight">Account Details</h2>
+            <p class="text-xs text-neutral-500 mt-1">Manage your account profile and password</p>
+        </div>
+        <a href="{% url 'kanban:board' %}" class="inline-flex items-center text-xs font-medium text-neutral-600 hover:text-black transition-colors">
+            ← Back to Board
+        </a>
+    </div>
+
+    <!-- Messages -->
+    {% if messages %}
+    <div class="space-y-2">
+        {% for message in messages %}
+        <div class="p-3.5 rounded-lg border text-xs font-medium 
+            {% if message.tags == 'error' %}bg-neutral-100 border-neutral-300 text-neutral-900
+            {% else %}bg-neutral-900 border-black text-white{% endif %}">
+            {{ message }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <!-- User Info Summary Card -->
+        <div class="md:col-span-1 bg-neutral-50/80 border border-neutral-200 rounded-xl p-6 h-fit space-y-4">
+            <div class="flex items-center space-x-3 pb-3 border-b border-neutral-200">
+                <div class="w-10 h-10 rounded-full bg-black text-white flex items-center justify-center font-bold text-lg">
+                    {{ user_detail.username|slice:":1"|upper }}
+                </div>
+                <div>
+                    <h3 class="font-bold text-black text-sm">{{ user_detail.username }}</h3>
+                    <p class="text-[11px] text-neutral-500">Member</p>
+                </div>
+            </div>
+
+            <div class="space-y-2 text-xs">
+                <div>
+                    <span class="text-neutral-500 block text-[10px] uppercase font-semibold">Email</span>
+                    <span class="text-neutral-900 font-medium">{{ user_detail.email|default:"Not provided" }}</span>
+                </div>
+                <div>
+                    <span class="text-neutral-500 block text-[10px] uppercase font-semibold">Date Joined</span>
+                    <span class="text-neutral-900 font-medium">{{ user_detail.date_joined|date:"F d, Y" }}</span>
+                </div>
+            </div>
+
+            <!-- Stats -->
+            <div class="pt-3 border-t border-neutral-200 grid grid-cols-2 gap-2 text-center">
+                <div class="bg-white border border-neutral-200 rounded-lg p-2">
+                    <span class="text-lg font-bold text-black block">{{ tasks_count }}</span>
+                    <span class="text-[10px] text-neutral-500 uppercase font-semibold">Tasks</span>
+                </div>
+                <div class="bg-white border border-neutral-200 rounded-lg p-2">
+                    <span class="text-lg font-bold text-black block">{{ columns_count }}</span>
+                    <span class="text-[10px] text-neutral-500 uppercase font-semibold">Columns</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Password Change Card -->
+        <div class="md:col-span-2 bg-white border border-neutral-200 rounded-xl p-6 shadow-sm">
+            <h3 class="text-base font-bold text-black mb-1">Change Password</h3>
+            <p class="text-xs text-neutral-500 mb-6">Update your password to keep your account secure</p>
+
+            {% if password_form.errors %}
+            <div class="mb-4 p-3 bg-neutral-100 border border-neutral-300 rounded-lg text-xs text-neutral-800 space-y-1">
+                {% for field in password_form %}
+                    {% for error in field.errors %}
+                        <p>• <strong>{{ field.label }}:</strong> {{ error }}</p>
+                    {% endfor %}
+                {% endfor %}
+                {% for error in password_form.non_field_errors %}
+                    <p>• {{ error }}</p>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <form method="post" action="{% url 'kanban:account' %}" class="space-y-4">
+                {% csrf_token %}
+                {% for field in password_form %}
+                <div>
+                    <label class="block text-xs font-medium text-neutral-700 mb-1">{{ field.label }}</label>
+                    <input type="password" name="{{ field.name }}" required class="w-full bg-neutral-50 border border-neutral-300 rounded-lg px-3 py-2 text-neutral-900 text-sm focus:outline-none focus:border-black focus:bg-white">
+                    {% if field.help_text %}
+                    <span class="text-[10px] text-neutral-400 mt-0.5 block">{{ field.help_text|safe }}</span>
+                    {% endif %}
+                </div>
+                {% endfor %}
+
+                <div class="pt-2 flex justify-end">
+                    <button type="submit" class="px-5 py-2 bg-black hover:bg-neutral-800 text-white font-semibold text-xs rounded-lg transition-colors shadow-sm">
+                        Update Password
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

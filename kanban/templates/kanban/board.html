@@ -172,7 +172,11 @@
         const el = document.getElementById(elementId);
         if (!el) return;
         if (rawMarkdown && rawMarkdown.trim()) {
-            el.innerHTML = typeof marked !== 'undefined' ? marked.parse(rawMarkdown) : rawMarkdown;
+            let parsedHtml = typeof marked !== 'undefined' ? marked.parse(rawMarkdown) : rawMarkdown;
+            if (typeof DOMPurify !== 'undefined') {
+                parsedHtml = DOMPurify.sanitize(parsedHtml);
+            }
+            el.innerHTML = parsedHtml;
             el.classList.remove('hidden');
         } else {
             el.innerHTML = '';
