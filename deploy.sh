@@ -118,7 +118,7 @@ WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
 ExecStart=${APP_DIR}/venv/bin/gunicorn \\
           --workers 3 \\
-          --bind unix:/run/gunicorn_simpleplanner.sock \\
+          --bind 127.0.0.1:8000 \\
           --access-logfile - \\
           --error-logfile - \\
           kanban_project.wsgi:application
@@ -156,8 +156,7 @@ server {
     }
 
     location / {
-        include proxy_params;
-        proxy_pass http://unix:/run/gunicorn_simpleplanner.sock;
+        proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;

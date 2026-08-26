@@ -182,7 +182,7 @@ WorkingDirectory=/var/www/simpleplanner
 EnvironmentFile=/var/www/simpleplanner/.env
 ExecStart=/var/www/simpleplanner/venv/bin/gunicorn \
           --workers 3 \
-          --bind unix:/run/gunicorn_simpleplanner.sock \
+          --bind 127.0.0.1:8000 \
           --access-logfile - \
           --error-logfile - \
           kanban_project.wsgi:application
@@ -229,10 +229,9 @@ server {
         add_header Cache-Control "public, max-age=2592000";
     }
 
-    # Pass dynamic traffic to Gunicorn Unix Socket
+    # Pass dynamic traffic to Gunicorn
     location / {
-        include proxy_params;
-        proxy_pass http://unix:/run/gunicorn_simpleplanner.sock;
+        proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
